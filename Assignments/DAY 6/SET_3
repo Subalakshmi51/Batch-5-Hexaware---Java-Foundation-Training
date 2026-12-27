@@ -1,0 +1,162 @@
+
+-- DAY 6 - SET 3: Telecom Usage and Billing (MySQL 8.4 LTS)
+
+DROP DATABASE IF EXISTS telecom_billing_d6;
+CREATE DATABASE telecom_billing_d6;
+USE telecom_billing_d6;
+
+CREATE TABLE plans (
+    plan_id INT PRIMARY KEY,
+    plan_name VARCHAR(60) NOT NULL,
+    monthly_fee DECIMAL(10,2) NOT NULL,
+    data_limit_gb DECIMAL(6,2) NOT NULL
+);
+
+CREATE TABLE subscribers (
+    subscriber_id INT PRIMARY KEY,
+    subscriber_name VARCHAR(100) NOT NULL,
+    circle_name VARCHAR(50) NOT NULL,
+    plan_id INT NOT NULL,
+    FOREIGN KEY (plan_id) REFERENCES plans(plan_id)
+);
+
+CREATE TABLE call_records (
+    record_id INT PRIMARY KEY,
+    subscriber_id INT NOT NULL,
+    usage_month DATE NOT NULL,
+    call_minutes INT NOT NULL,
+    data_used_gb DECIMAL(6,2) NOT NULL,
+    FOREIGN KEY (subscriber_id) REFERENCES subscribers(subscriber_id)
+);
+
+CREATE TABLE invoices (
+    invoice_id INT PRIMARY KEY,
+    subscriber_id INT NOT NULL,
+    billing_month DATE NOT NULL,
+    due_date DATE NOT NULL,
+    amount DECIMAL(10,2) NOT NULL,
+    status VARCHAR(20) NOT NULL,
+    FOREIGN KEY (subscriber_id) REFERENCES subscribers(subscriber_id)
+);
+
+INSERT INTO plans VALUES
+(1, 'Smart 299', 299.00, 45.00),
+(2, 'Max 599', 599.00, 90.00),
+(3, 'Ultra 999', 999.00, 150.00);
+
+INSERT INTO subscribers VALUES
+(1, 'Karthik S', 'Tamil Nadu', 1),
+(2, 'Divya R', 'Tamil Nadu', 2),
+(3, 'Amit K', 'Karnataka', 1),
+(4, 'Pooja M', 'Kerala', 3);
+
+INSERT INTO call_records VALUES
+(1, 1, '2026-11-01', 420, 52.50),
+(2, 2, '2026-11-01', 610, 78.00),
+(3, 3, '2026-11-01', 300, 20.00);
+
+INSERT INTO invoices VALUES
+(101, 1, '2026-11-01', '2026-11-20', 299.00, 'PAID'),
+(102, 2, '2026-11-01', '2026-11-20', 599.00, 'UNPAID'),
+(103, 3, '2026-11-01', '2026-12-10', 299.00, 'PAID'),
+(104, 4, '2026-11-01', '2026-11-15', 999.00, 'UNPAID');
+
+-- TASK 1.1: Total call minutes per plan
+SELECT
+    pl.plan_name,
+    COALESCE(SUM(cr.call_minutes), 0) AS total_call_minutes
+FROM plans pl
+LEFT JOIN subscribers s ON pl.plan_id = s.plan_id
+LEFT JOIN call_records cr ON s.subscriber_id = cr.subscriber_id
+GROUP BY pl.plan_id, pl.plan_name;
+
+-- TASK 1.2: Subscribers exceeding their data limit
+SELECT
+    s.subscriber_id,
+    s.subscriber_name,
+    pl.plan_name,
+    cr.data_used_gb,
+    pl.data_limit_gb
+FROM subscribers s
+JOIN plans pl ON s.plan_id = pl.plan_id
+JOIN call_records cr ON s.subscriber_id = cr.subscriber_id
+WHERE cr.data_used_gb > pl.data_limit_gb;
+
+-- TASK 1.3: Month-wise revenue
+SELECT
+    DATE_FORMAT(billing_month, '%Y-%m') AS bill_month,
+    ROUND(SUM(amount), 2) AS total_revenue
+FROM invoices
+WHERE status = 'PAID'
+GROUP BY DATE_FORMAT(billing_month, '%Y-%m');
+
+-- TASK 1.4 & TASK 2: Invoices overdue by > 15 days + formatted invoice no & due status
+SELECT
+    CONCAT('INV-', DATE_FORMAT(billing_month, '%Y%m'), '-', LPAD(invoice_id, 4, '0')) AS formatted_invoice_no,
+    subscriber_id,
+    due_date,
+    DATEDIFF(CURDATE(), due_date) AS days_overdue,
+    CASE
+        WHEN status = 'PAID' THEN 'PAID'
+        WHEN CURDATE() > due_date THEN 'OVERDUE'
+        ELSE 'DUE_SOON'
+    END AS due_status
+FROM invoices
+WHERE status <> 'PAID'
+  AND DATEDIFF(CURDATE(), due_date) > 15;
+
+-- TASK 1.5: Subscribers with no usage
+SELECT
+    s.subscriber_id,
+    s.subscriber_name
+FROM subscribers s
+LEFT JOIN call_records cr ON s.subscriber_id = cr.subscriber_id
+WHERE cr.record_id IS NULL;
+
+-- TASK 1.6: ARPU by circle
+SELECT
+    s.circle_name,
+    ROUND(SUM(i.amount) / COUNT(DISTINCT s.subscriber_id), 2) AS arpu
+FROM subscribers s
+JOIN invoices i ON s.subscriber_id = i.subscriber_id
+GROUP BY s.circle_name;
+
+-- TASK 1.7: Plan popularity (subscriber count)
+SELECT
+    pl.plan_name,
+    COUNT(s.subscriber_id) AS subscriber_count
+FROM plans pl
+LEFT JOIN subscribers s ON pl.plan_id = s.plan_id
+GROUP BY pl.plan_id, pl.plan_name
+ORDER BY subscriber_count DESC;
+
+-- TASK 1.8: Top-10 data consumers
+SELECT
+    s.subscriber_id,
+    s.subscriber_name,
+    COALESCE(SUM(cr.data_used_gb), 0) AS total_data_gb
+FROM subscribers s
+LEFT JOIN call_records cr ON s.subscriber_id = cr.subscriber_id
+GROUP BY s.subscriber_id, s.subscriber_name
+ORDER BY total_data_gb DESC
+LIMIT 10;
+
+-- TASK 3: NULL impact on SUM/AVG vs COALESCE/IFNULL
+SELECT
+    SUM(cr.data_used_gb) AS raw_sum_ignores_null,
+    AVG(cr.data_used_gb) AS raw_avg_excludes_missing_rows,
+    SUM(COALESCE(cr.data_used_gb, 0)) AS fixed_sum,
+    ROUND(AVG(IFNULL(cr.data_used_gb, 0)), 2) AS fixed_avg_all_subscribers
+FROM subscribers s
+LEFT JOIN call_records cr ON s.subscriber_id = cr.subscriber_id;
+
+-- TASK 4: Revenue per plan and circle (JOIN + GROUP BY + aggregate)
+SELECT
+    pl.plan_name,
+    s.circle_name,
+    ROUND(SUM(i.amount), 2) AS revenue
+FROM invoices i
+JOIN subscribers s ON i.subscriber_id = s.subscriber_id
+JOIN plans pl ON s.plan_id = pl.plan_id
+GROUP BY pl.plan_name, s.circle_name
+ORDER BY pl.plan_name, s.circle_name;
