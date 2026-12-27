@@ -1,0 +1,165 @@
+-- DAY 7 - SET 3: Retail Returns and Refunds (MySQL 8.4 LTS)
+
+DROP DATABASE IF EXISTS retail_returns_d7;
+CREATE DATABASE retail_returns_d7;
+USE retail_returns_d7;
+
+CREATE TABLE stores (
+    store_id INT PRIMARY KEY,
+    store_name VARCHAR(80) NOT NULL,
+    region VARCHAR(40) NOT NULL
+);
+
+CREATE TABLE employees (
+    emp_id INT PRIMARY KEY,
+    emp_name VARCHAR(100) NOT NULL,
+    manager_id INT NULL,
+    store_id INT NOT NULL,
+    FOREIGN KEY (manager_id) REFERENCES employees(emp_id),
+    FOREIGN KEY (store_id) REFERENCES stores(store_id)
+);
+
+CREATE TABLE products (
+    product_id INT PRIMARY KEY,
+    product_name VARCHAR(100) NOT NULL,
+    units_sold INT NOT NULL
+);
+
+CREATE TABLE customers (
+    customer_id INT PRIMARY KEY,
+    customer_name VARCHAR(100) NOT NULL
+);
+
+CREATE TABLE returns_log (
+    return_id INT PRIMARY KEY,
+    customer_id INT NOT NULL,
+    product_id INT NOT NULL,
+    store_id INT NOT NULL,
+    units_returned INT NOT NULL,
+    FOREIGN KEY (customer_id) REFERENCES customers(customer_id),
+    FOREIGN KEY (product_id) REFERENCES products(product_id),
+    FOREIGN KEY (store_id) REFERENCES stores(store_id)
+);
+
+CREATE TABLE refunds (
+    refund_id INT PRIMARY KEY,
+    return_id INT NULL,
+    refund_amount DECIMAL(10,2) NOT NULL,
+    FOREIGN KEY (return_id) REFERENCES returns_log(return_id)
+);
+
+INSERT INTO stores VALUES
+(1, 'Store A', 'South'), (2, 'Store B', 'South'), (3, 'Store C', 'West');
+
+INSERT INTO employees VALUES
+(1, 'Manager Maya', NULL, 1), (2, 'Associate Leo', 1, 1), (3, 'Associate Tara', 1, 2);
+
+INSERT INTO products VALUES
+(1, 'Sneakers', 100), (2, 'Jacket', 50), (3, 'Cap', 200);
+
+INSERT INTO customers VALUES
+(1, 'Nikhil'), (2, 'Zoya'), (3, 'Tariq');
+
+INSERT INTO returns_log VALUES
+(10, 1, 1, 1, 15), -- 15% return rate
+(11, 2, 2, 2, 3),  -- 6% return rate
+(12, 3, 1, 3, 5);
+
+INSERT INTO refunds VALUES
+(100, 10, 4500.00),
+(101, NULL, 500.00); -- NULL return_id triggers NOT IN pitfall!
+
+-- TASK 1: Ten return & refund queries
+-- Q1: Products with return rate > 10%
+SELECT p.product_id, p.product_name,
+       SUM(r.units_returned) * 100.0 / p.units_sold AS return_rate_pct
+FROM products p JOIN returns_log r ON p.product_id = r.product_id
+GROUP BY p.product_id, p.product_name, p.units_sold
+HAVING return_rate_pct > 10;
+
+-- Q2: Customers with returns but no refund
+SELECT DISTINCT c.customer_id, c.customer_name
+FROM customers c
+JOIN returns_log r ON c.customer_id = r.customer_id
+LEFT JOIN refunds rf ON r.return_id = rf.return_id
+WHERE rf.refund_id IS NULL;
+
+-- Q3: Stores ordered by total refund value
+SELECT s.store_id, s.store_name, COALESCE(SUM(rf.refund_amount), 0) AS total_refund
+FROM stores s
+LEFT JOIN returns_log r ON s.store_id = r.store_id
+LEFT JOIN refunds rf ON r.return_id = rf.return_id
+GROUP BY s.store_id, s.store_name
+ORDER BY total_refund DESC;
+
+-- Q4: Employees and their managers
+SELECT e.emp_name AS employee, m.emp_name AS manager
+FROM employees e LEFT JOIN employees m ON e.manager_id = m.emp_id;
+
+-- Q5..Q10: Supporting analytical queries
+SELECT p.product_name, COALESCE(SUM(r.units_returned), 0) AS total_returned
+FROM products p LEFT JOIN returns_log r ON p.product_id = r.product_id
+GROUP BY p.product_id, p.product_name;
+
+SELECT c.customer_name, COUNT(r.return_id) AS return_count
+FROM customers c LEFT JOIN returns_log r ON c.customer_id = r.customer_id
+GROUP BY c.customer_id, c.customer_name;
+
+SELECT s.region, SUM(rf.refund_amount) AS region_refund
+FROM stores s
+JOIN returns_log r ON s.store_id = r.store_id
+JOIN refunds rf ON r.return_id = rf.return_id
+GROUP BY s.region;
+
+SELECT r.return_id, rf.refund_amount
+FROM returns_log r JOIN refunds rf ON r.return_id = rf.return_id
+WHERE rf.refund_amount > 1000;
+
+SELECT DISTINCT s.store_name
+FROM stores s JOIN returns_log r ON s.store_id = r.store_id;
+
+SELECT p.product_name
+FROM products p LEFT JOIN returns_log r ON p.product_id = r.product_id
+WHERE r.return_id IS NULL;
+
+-- TASK 2: NULL pitfall with NOT IN vs safe NOT EXISTS
+-- PITFALL (returns 0 rows because refunds.return_id contains NULL -> UNKNOWN):
+SELECT return_id FROM returns_log WHERE return_id NOT IN (SELECT return_id FROM refunds);
+
+-- FIX (returns 11, 12):
+SELECT r.return_id
+FROM returns_log r
+WHERE NOT EXISTS (SELECT 1 FROM refunds rf WHERE rf.return_id = r.return_id);
+
+-- TASK 3: ANY and ALL comparing store refunds within the same region
+WITH store_refunds AS (
+    SELECT s.store_id, s.store_name, s.region, COALESCE(SUM(rf.refund_amount), 0) AS refund_total
+    FROM stores s
+    LEFT JOIN returns_log r ON s.store_id = r.store_id
+    LEFT JOIN refunds rf ON r.return_id = rf.return_id
+    GROUP BY s.store_id, s.store_name, s.region
+)
+SELECT a.store_name, a.region, a.refund_total
+FROM store_refunds a
+WHERE a.refund_total > ANY (
+    SELECT b.refund_total FROM store_refunds b
+    WHERE b.region = a.region AND b.store_id <> a.store_id
+);
+
+-- TASK 4: Two nested subqueries
+-- Nested 1: Products whose total returned units exceed average of per-product return totals
+SELECT product_id, SUM(units_returned) AS total_units
+FROM returns_log
+GROUP BY product_id
+HAVING SUM(units_returned) > (
+    SELECT AVG(prod_sum)
+    FROM (SELECT SUM(units_returned) AS prod_sum FROM returns_log GROUP BY product_id) t
+);
+
+-- Nested 2: Customers who returned products with highest single refund
+SELECT DISTINCT customer_id
+FROM returns_log
+WHERE return_id IN (
+    SELECT return_id FROM refunds
+    WHERE refund_amount = (SELECT MAX(refund_amount) FROM refunds)
+);
