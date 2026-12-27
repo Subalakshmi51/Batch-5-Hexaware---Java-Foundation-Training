@@ -1,1 +1,140 @@
+DROP DATABASE IF EXISTS retail_inventory_db;
+CREATE DATABASE retail_inventory_db
+    CHARACTER SET utf8mb4
+    COLLATE utf8mb4_0900_ai_ci;
+USE retail_inventory_db;
 
+CREATE TABLE categories (
+    category_id INT AUTO_INCREMENT PRIMARY KEY,
+    category_name VARCHAR(60) NOT NULL UNIQUE
+) ENGINE=InnoDB;
+
+CREATE TABLE suppliers (
+    supplier_id INT AUTO_INCREMENT PRIMARY KEY,
+    supplier_name VARCHAR(100) NOT NULL,
+    supplier_phone VARCHAR(20) NOT NULL UNIQUE
+) ENGINE=InnoDB;
+
+CREATE TABLE warehouses (
+    warehouse_id INT AUTO_INCREMENT PRIMARY KEY,
+    warehouse_name VARCHAR(60) NOT NULL UNIQUE,
+    location VARCHAR(100) NOT NULL
+) ENGINE=InnoDB;
+
+CREATE TABLE products (
+    sku VARCHAR(20) PRIMARY KEY,
+    product_name VARCHAR(120) NOT NULL,
+    category_id INT NOT NULL,
+    supplier_id INT NOT NULL,
+    reorder_level INT NOT NULL DEFAULT 10,
+    status VARCHAR(20) NOT NULL DEFAULT 'ACTIVE',
+    CONSTRAINT fk_products_category
+        FOREIGN KEY (category_id) REFERENCES categories(category_id)
+        ON DELETE RESTRICT ON UPDATE CASCADE,
+    CONSTRAINT fk_products_supplier
+        FOREIGN KEY (supplier_id) REFERENCES suppliers(supplier_id)
+        ON DELETE RESTRICT ON UPDATE CASCADE,
+    CONSTRAINT chk_reorder_level CHECK (reorder_level >= 0),
+    CONSTRAINT chk_product_status CHECK (status IN ('ACTIVE', 'DISCONTINUED'))
+) ENGINE=InnoDB;
+
+CREATE TABLE inventory (
+    sku VARCHAR(20) NOT NULL,
+    warehouse_id INT NOT NULL,
+    quantity INT NOT NULL DEFAULT 0,
+    last_updated TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (sku, warehouse_id),
+    CONSTRAINT fk_inv_sku
+        FOREIGN KEY (sku) REFERENCES products(sku)
+        ON DELETE RESTRICT ON UPDATE CASCADE,
+    CONSTRAINT fk_inv_warehouse
+        FOREIGN KEY (warehouse_id) REFERENCES warehouses(warehouse_id)
+        ON DELETE RESTRICT ON UPDATE CASCADE,
+    CONSTRAINT chk_quantity_non_negative CHECK (quantity >= 0)
+) ENGINE=InnoDB;
+
+-- SET 1: seed_data.sql & Tasks 3, 4, 5
+
+USE retail_inventory_db;
+
+-- TASK 3: Insert at least 10 rows per table
+INSERT INTO categories (category_name) VALUES
+('Electronics'), ('Stationery'), ('Furniture'), ('Appliances'), ('Apparel'),
+('Footwear'), ('Toys'), ('Groceries'), ('Sports'), ('Hardware');
+
+INSERT INTO suppliers (supplier_name, supplier_phone) VALUES
+('Apex Distributors', '9876543201'), ('BrightLine Corp', '9876543202'),
+('Metro Wholesale', '9876543203'), ('Prime Traders', '9876543204'),
+('Global Supplies', '9876543205'), ('Starline Imports', '9876543206'),
+('Zenith Goods', '9876543207'), ('Nova Logistics', '9876543208'),
+('Core Retail Hub', '9876543209'), ('Summit Ventures', '9876543210');
+
+INSERT INTO warehouses (warehouse_name, location) VALUES
+('WH-North', 'Delhi'), ('WH-South', 'Chennai'), ('WH-East', 'Kolkata'),
+('WH-West', 'Mumbai'), ('WH-Central', 'Nagpur'), ('WH-Coimbatore', 'Coimbatore'),
+('WH-Bangalore', 'Bengaluru'), ('WH-Hyderabad', 'Hyderabad'),
+('WH-Pune', 'Pune'), ('WH-Kochi', 'Kochi');
+
+INSERT INTO products (sku, product_name, category_id, supplier_id, reorder_level, status) VALUES
+('SKU-101', 'Wireless Mouse', 1, 1, 15, 'ACTIVE'),
+('SKU-102', 'Mechanical Keyboard', 1, 1, 10, 'ACTIVE'),
+('SKU-103', 'A4 Notebook Pack', 2, 2, 30, 'ACTIVE'),
+('SKU-104', 'Ergonomic Chair', 3, 3, 5, 'ACTIVE'),
+('SKU-105', 'Electric Kettle', 4, 4, 12, 'ACTIVE'),
+('SKU-106', 'Cotton T-Shirt', 5, 5, 25, 'ACTIVE'),
+('SKU-107', 'Running Shoes', 6, 6, 8, 'ACTIVE'),
+('SKU-108', 'Wooden Chess Set', 7, 7, 10, 'ACTIVE'),
+('SKU-109', 'Old USB Cable v1', 1, 8, 5, 'DISCONTINUED'),
+('SKU-110', 'Legacy Desk Lamp', 3, 9, 5, 'DISCONTINUED');
+
+INSERT INTO inventory (sku, warehouse_id, quantity) VALUES
+('SKU-101', 1, 120), ('SKU-102', 2, 45), ('SKU-103', 3, 300),
+('SKU-104', 4, 18), ('SKU-105', 5, 60), ('SKU-106', 6, 150),
+('SKU-107', 7, 40), ('SKU-108', 8, 25), ('SKU-109', 9, 0),
+('SKU-110', 10, 0);
+
+-- TASK 3 (Part B): Four deliberately failing inserts
+-- (Run one at a time in MySQL client to capture error evidence)
+
+-- 1. Duplicate primary key error (Expected: Error 1062 Duplicate entry)
+-- INSERT INTO products (sku, product_name, category_id, supplier_id)
+-- VALUES ('SKU-101', 'Duplicate Mouse', 1, 1);
+
+-- 2. Missing parent foreign key error (Expected: Error 1452 Foreign key constraint fails)
+-- INSERT INTO products (sku, product_name, category_id, supplier_id)
+-- VALUES ('SKU-999', 'Ghost Item', 999, 1);
+
+-- 3. Negative quantity CHECK constraint error (Expected: Error 3819 Check constraint violated)
+-- INSERT INTO inventory (sku, warehouse_id, quantity)
+-- VALUES ('SKU-101', 2, -5);
+
+-- 4. NULL in a mandatory column error (Expected: Error 1048 Column cannot be null)
+-- INSERT INTO products (sku, product_name, category_id, supplier_id)
+-- VALUES ('SKU-111', NULL, 1, 1);
+
+-- TASK 4: UPDATE and DELETE with WHERE (SELECT before and after)
+SELECT * FROM suppliers WHERE supplier_id = 1;
+UPDATE suppliers SET supplier_phone = '9998887771' WHERE supplier_id = 1;
+SELECT * FROM suppliers WHERE supplier_id = 1;
+
+-- Note: Remove child inventory rows first due to ON DELETE RESTRICT
+SELECT * FROM products WHERE status = 'DISCONTINUED';
+DELETE FROM inventory WHERE sku IN (SELECT sku FROM products WHERE status = 'DISCONTINUED');
+DELETE FROM products WHERE status = 'DISCONTINUED';
+SELECT * FROM products;
+
+-- TASK 5: Explore system databases and list schema tables from information_schema
+SHOW DATABASES;
+-- System DB roles:
+-- information_schema: Read-only metadata about schemas, tables, columns, constraints.
+-- mysql: User accounts, privileges, authentication, and server configuration tables.
+-- performance_schema: Low-level runtime monitoring of server execution and wait events.
+-- sys: Human-readable views/procedures summarizing performance_schema data.
+
+SELECT
+    TABLE_NAME,
+    ENGINE,
+    TABLE_ROWS
+FROM information_schema.TABLES
+WHERE TABLE_SCHEMA = 'retail_inventory_db'
+ORDER BY TABLE_NAME;
