@@ -1,0 +1,162 @@
+
+-- DAY 6 - SET 2: Insurance Policy Reporting (MySQL 8.4 LTS)
+
+DROP DATABASE IF EXISTS insurance_reporting_d6;
+CREATE DATABASE insurance_reporting_d6;
+USE insurance_reporting_d6;
+
+CREATE TABLE customers (
+    customer_id INT PRIMARY KEY,
+    full_name VARCHAR(100) NOT NULL,
+    birth_date DATE NOT NULL
+);
+
+CREATE TABLE agents (
+    agent_id INT PRIMARY KEY,
+    agent_name VARCHAR(100) NOT NULL
+);
+
+CREATE TABLE policies (
+    policy_id INT PRIMARY KEY,
+    policy_number VARCHAR(20) NOT NULL UNIQUE,
+    customer_id INT NOT NULL,
+    agent_id INT NOT NULL,
+    product_name VARCHAR(80) NOT NULL,
+    status VARCHAR(20) NOT NULL,
+    start_date DATE NOT NULL,
+    expiry_date DATE NOT NULL,
+    FOREIGN KEY (customer_id) REFERENCES customers(customer_id),
+    FOREIGN KEY (agent_id) REFERENCES agents(agent_id)
+);
+
+CREATE TABLE premiums (
+    premium_id INT PRIMARY KEY,
+    policy_id INT NOT NULL,
+    amount DECIMAL(12,2) NOT NULL,
+    paid_date DATE NOT NULL,
+    FOREIGN KEY (policy_id) REFERENCES policies(policy_id)
+);
+
+CREATE TABLE claims (
+    claim_id INT PRIMARY KEY,
+    policy_id INT NOT NULL,
+    claim_amount DECIMAL(12,2) NOT NULL,
+    claim_date DATE NOT NULL,
+    FOREIGN KEY (policy_id) REFERENCES policies(policy_id)
+);
+
+INSERT INTO customers VALUES
+(1, 'Deepak Shah', '1995-05-12'),
+(2, 'Kavya Menon', '1982-09-24'),
+(3, 'Rohan Kulkarni', '1965-01-15');
+
+INSERT INTO agents VALUES
+(1, 'Anita Rao'), (2, 'Vikram Joshi'), (3, 'Meera Pillai'),
+(4, 'Sanjay Gupta'), (5, 'Nisha Thomas'), (6, 'Dev Patel');
+
+INSERT INTO policies VALUES
+(10, 'POL-987654', 1, 1, 'Term Life', 'ACTIVE', '2026-01-15', '2027-01-15'),
+(11, 'POL-987655', 1, 2, 'Health Shield', 'ACTIVE', '2026-06-01', '2027-06-01'),
+(12, 'POL-987656', 2, 1, 'Motor Gold', 'ACTIVE', '2025-12-20', '2026-12-20'),
+(13, 'POL-987657', 3, 3, 'Senior Care', 'EXPIRED', '2025-11-01', '2026-11-01');
+
+INSERT INTO premiums VALUES
+(1, 10, 12000.00, '2026-01-15'),
+(2, 11, 18000.00, '2026-06-01'),
+(3, 12, 10000.00, '2025-12-20'),
+(4, 13, 20000.00, '2025-11-01');
+
+INSERT INTO claims VALUES
+(1, 12, 8500.00, '2026-05-10'),
+(2, 13, 16000.00, '2026-03-12');
+
+-- TASK 1.1 & TASK 2: Policies expiring in next 30 days (masked policy number)
+SELECT
+    CONCAT('XXXX-', SUBSTRING(policy_number, -4)) AS masked_policy_no,
+    product_name,
+    expiry_date,
+    DATEDIFF(expiry_date, CURDATE()) AS days_remaining
+FROM policies
+WHERE status = 'ACTIVE'
+  AND expiry_date BETWEEN CURDATE() AND DATE_ADD(CURDATE(), INTERVAL 30 DAY);
+
+-- TASK 1.2: Premium per product (INNER JOIN)
+SELECT
+    p.product_name,
+    ROUND(SUM(pr.amount), 2) AS total_premium
+FROM policies p
+JOIN premiums pr ON p.policy_id = pr.policy_id
+GROUP BY p.product_name;
+
+-- TASK 1.3: Customers with more than one active policy
+SELECT
+    c.customer_id,
+    c.full_name,
+    COUNT(*) AS active_policies
+FROM customers c
+JOIN policies p ON c.customer_id = p.customer_id
+WHERE p.status = 'ACTIVE'
+GROUP BY c.customer_id, c.full_name
+HAVING COUNT(*) > 1;
+
+-- TASK 1.4 & TASK 3: Claim ratio per product + HAVING > 60%
+SELECT
+    p.product_name,
+    COALESCE(SUM(cl.claim_amount), 0) AS total_claims,
+    COALESCE(SUM(pr.amount), 0) AS total_premium,
+    ROUND(COALESCE(SUM(cl.claim_amount), 0) * 100.0 / NULLIF(SUM(pr.amount), 0), 2) AS claim_ratio_pct
+FROM policies p
+LEFT JOIN premiums pr ON p.policy_id = pr.policy_id
+LEFT JOIN claims cl ON p.policy_id = cl.policy_id
+GROUP BY p.product_name
+HAVING claim_ratio_pct > 60.00;
+
+-- TASK 1.5: Policies without claims (LEFT JOIN)
+SELECT
+    p.policy_id,
+    CONCAT('XXXX-', SUBSTRING(p.policy_number, -4)) AS masked_policy_no,
+    p.product_name
+FROM policies p
+LEFT JOIN claims cl ON p.policy_id = cl.policy_id
+WHERE cl.claim_id IS NULL;
+
+-- TASK 1.6 & TASK 2: Average premium by age band (CASE + DATEDIFF)
+SELECT
+    CASE
+        WHEN TIMESTAMPDIFF(YEAR, c.birth_date, CURDATE()) < 35 THEN '18-34'
+        WHEN TIMESTAMPDIFF(YEAR, c.birth_date, CURDATE()) BETWEEN 35 AND 59 THEN '35-59'
+        ELSE '60+'
+    END AS age_band,
+    ROUND(AVG(pr.amount), 2) AS avg_premium
+FROM customers c
+JOIN policies p ON c.customer_id = p.customer_id
+JOIN premiums pr ON p.policy_id = pr.policy_id
+GROUP BY age_band;
+
+-- TASK 1.7: Monthly new policies
+SELECT
+    DATE_FORMAT(start_date, '%Y-%m') AS start_month,
+    COUNT(*) AS new_policies
+FROM policies
+GROUP BY DATE_FORMAT(start_date, '%Y-%m')
+ORDER BY start_month;
+
+-- TASK 1.8: Top-5 agents by premium
+SELECT
+    a.agent_id,
+    a.agent_name,
+    ROUND(SUM(pr.amount), 2) AS total_premium
+FROM agents a
+JOIN policies p ON a.agent_id = p.agent_id
+JOIN premiums pr ON p.policy_id = pr.policy_id
+GROUP BY a.agent_id, a.agent_name
+ORDER BY total_premium DESC
+LIMIT 5;
+
+-- TASK 4 (CROSS JOIN example): Product x Agent matrix for campaign planning
+SELECT
+    p.product_name,
+    a.agent_name
+FROM (SELECT DISTINCT product_name FROM policies) p
+CROSS JOIN agents a
+LIMIT 10;
