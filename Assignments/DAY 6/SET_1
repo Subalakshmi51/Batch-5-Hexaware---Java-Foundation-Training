@@ -1,0 +1,178 @@
+
+-- DAY 6 - SET 1: Retail Sales Reporting (MySQL 8.4 LTS)
+
+DROP DATABASE IF EXISTS retail_sales_d6;
+CREATE DATABASE retail_sales_d6;
+USE retail_sales_d6;
+
+-- Minimal DDL & Seed Data
+CREATE TABLE customers (
+    customer_id INT PRIMARY KEY,
+    full_name VARCHAR(100) NOT NULL,
+    city VARCHAR(60),
+    signup_date DATE NOT NULL
+);
+
+CREATE TABLE products (
+    product_id INT PRIMARY KEY,
+    product_name VARCHAR(120) NOT NULL,
+    category VARCHAR(60) NOT NULL,
+    unit_price DECIMAL(10,2) NOT NULL
+);
+
+CREATE TABLE orders (
+    order_id INT PRIMARY KEY,
+    customer_id INT NOT NULL,
+    order_date DATE NOT NULL,
+    payment_ref VARCHAR(40) NULL,
+    FOREIGN KEY (customer_id) REFERENCES customers(customer_id)
+);
+
+CREATE TABLE order_items (
+    order_item_id INT PRIMARY KEY,
+    order_id INT NOT NULL,
+    product_id INT NOT NULL,
+    quantity INT NOT NULL,
+    unit_price DECIMAL(10,2) NOT NULL,
+    FOREIGN KEY (order_id) REFERENCES orders(order_id),
+    FOREIGN KEY (product_id) REFERENCES products(product_id)
+);
+
+INSERT INTO customers VALUES
+(1, 'Arjun Mehta', 'Chennai', '2025-01-10'),
+(2, 'Priya Nair', 'Coimbatore', '2025-02-14'),
+(3, 'Rahul Verma', 'Bengaluru', '2025-03-01'),
+(4, 'Sneha Iyer', NULL, '2025-04-20');
+
+INSERT INTO products VALUES
+(101, 'Wireless Mouse', 'Electronics', 800.00),
+(102, 'Mechanical Keyboard', 'Electronics', 3500.00),
+(103, 'Desk Lamp', 'Home', 1200.00),
+(104, 'Notebook Pack', 'Stationery', 300.00),
+(105, 'Office Chair', 'Furniture', 9500.00),
+(106, 'USB-C Hub', 'Electronics', 2200.00);
+
+INSERT INTO orders VALUES
+(1, 1, '2026-10-05', 'PAY-01'),
+(2, 1, '2026-10-18', 'PAY-02'),
+(3, 1, '2026-11-02', 'PAY-03'),
+(4, 1, '2026-11-15', 'PAY-04'),
+(5, 2, '2026-11-15', NULL),
+(6, 3, '2026-12-01', 'PAY-06');
+
+INSERT INTO order_items VALUES
+(1, 1, 102, 2, 3500.00),
+(2, 2, 105, 1, 9500.00),
+(3, 3, 101, 5, 800.00),
+(4, 4, 106, 3, 2200.00),
+(5, 5, 103, 2, 1200.00),
+(6, 6, 104, 10, 300.00);
+
+-- TASK 1.1: Top-5 products by revenue
+SELECT
+    p.product_id,
+    p.product_name,
+    ROUND(SUM(oi.quantity * oi.unit_price), 2) AS total_revenue
+FROM order_items oi
+JOIN products p ON oi.product_id = p.product_id
+GROUP BY p.product_id, p.product_name
+ORDER BY total_revenue DESC
+LIMIT 5;
+
+-- TASK 1.2: Month-wise sales
+SELECT
+    DATE_FORMAT(o.order_date, '%Y-%m') AS order_month,
+    COUNT(DISTINCT o.order_id) AS order_count,
+    ROUND(SUM(oi.quantity * oi.unit_price), 2) AS monthly_sales
+FROM orders o
+JOIN order_items oi ON o.order_id = oi.order_id
+GROUP BY DATE_FORMAT(o.order_date, '%Y-%m')
+ORDER BY order_month;
+
+-- TASK 1.3: Customers with more than three orders (HAVING)
+SELECT
+    c.customer_id,
+    c.full_name,
+    COUNT(o.order_id) AS total_orders
+FROM customers c
+JOIN orders o ON c.customer_id = o.customer_id
+GROUP BY c.customer_id, c.full_name
+HAVING COUNT(o.order_id) > 3;
+
+-- TASK 1.4: Average basket value per city
+SELECT
+    COALESCE(c.city, 'UNKNOWN') AS city,
+    ROUND(AVG(order_total), 2) AS avg_basket_value
+FROM (
+    SELECT o.order_id, o.customer_id, SUM(oi.quantity * oi.unit_price) AS order_total
+    FROM orders o
+    JOIN order_items oi ON o.order_id = oi.order_id
+    GROUP BY o.order_id, o.customer_id
+) t
+JOIN customers c ON t.customer_id = c.customer_id
+GROUP BY COALESCE(c.city, 'UNKNOWN');
+
+-- TASK 1.5: Orders without payment (LEFT JOIN)
+SELECT
+    o.order_id,
+    c.full_name,
+    o.order_date,
+    o.payment_ref
+FROM orders o
+LEFT JOIN customers c ON o.customer_id = c.customer_id
+WHERE o.payment_ref IS NULL;
+
+-- TASK 1.6: Customers with no orders
+SELECT
+    c.customer_id,
+    c.full_name
+FROM customers c
+LEFT JOIN orders o ON c.customer_id = o.customer_id
+WHERE o.order_id IS NULL;
+
+-- TASK 1.7: Product-category revenue share (%)
+SELECT
+    p.category,
+    ROUND(SUM(oi.quantity * oi.unit_price), 2) AS category_revenue,
+    ROUND(
+        SUM(oi.quantity * oi.unit_price) * 100.0 /
+        (SELECT SUM(quantity * unit_price) FROM order_items),
+        2
+    ) AS revenue_share_pct
+FROM order_items oi
+JOIN products p ON oi.product_id = p.product_id
+GROUP BY p.category
+ORDER BY revenue_share_pct DESC;
+
+-- TASK 1.8: Day with the highest sales
+SELECT
+    o.order_date,
+    ROUND(SUM(oi.quantity * oi.unit_price), 2) AS daily_sales
+FROM orders o
+JOIN order_items oi ON o.order_id = oi.order_id
+GROUP BY o.order_date
+ORDER BY daily_sales DESC
+LIMIT 1;
+
+-- TASK 2: String, date, and math functions for customer-friendly output
+SELECT
+    CONCAT(UPPER(c.full_name), ' (', COALESCE(UPPER(c.city), 'NO CITY'), ')') AS customer_label,
+    DATE_FORMAT(o.order_date, '%d %b %Y') AS formatted_order_date,
+    DATEDIFF(CURDATE(), o.order_date) AS days_since_order,
+    ROUND(SUM(oi.quantity * oi.unit_price), 2) AS order_total
+FROM customers c
+JOIN orders o ON c.customer_id = o.customer_id
+JOIN order_items oi ON o.order_id = oi.order_id
+GROUP BY c.customer_id, c.full_name, c.city, o.order_id, o.order_date;
+
+-- TASK 3: NULL behaviour in COUNT(*), COUNT(column), SUM, AVG
+SELECT
+    COUNT(*) AS total_orders_rows,
+    COUNT(payment_ref) AS non_null_payments,
+    COUNT(DISTINCT payment_ref) AS distinct_payments
+FROM orders;
+
+SELECT
+    COUNT(*) AS total_customers,
+    COUNT(city) AS customers_with_city
+FROM customers;
