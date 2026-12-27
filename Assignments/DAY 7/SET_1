@@ -1,0 +1,190 @@
+
+-- DAY 7 - SET 1: Logistics Shipment Analysis (MySQL 8.4 LTS)
+
+DROP DATABASE IF EXISTS logistics_d7;
+CREATE DATABASE logistics_d7;
+USE logistics_d7;
+
+CREATE TABLE hubs (
+    hub_id INT PRIMARY KEY,
+    hub_name VARCHAR(80) NOT NULL
+);
+
+CREATE TABLE carriers (
+    carrier_id INT PRIMARY KEY,
+    carrier_name VARCHAR(80) NOT NULL
+);
+
+CREATE TABLE customers (
+    customer_id INT PRIMARY KEY,
+    customer_name VARCHAR(100) NOT NULL
+);
+
+CREATE TABLE employees (
+    emp_id INT PRIMARY KEY,
+    emp_name VARCHAR(100) NOT NULL,
+    manager_id INT NULL,
+    hub_id INT NULL,
+    FOREIGN KEY (manager_id) REFERENCES employees(emp_id),
+    FOREIGN KEY (hub_id) REFERENCES hubs(hub_id)
+);
+
+CREATE TABLE shipments (
+    shipment_id INT PRIMARY KEY,
+    customer_id INT NOT NULL,
+    origin_hub_id INT NOT NULL,
+    carrier_id INT NOT NULL,
+    shipping_cost DECIMAL(10,2) NOT NULL,
+    promised_days INT NOT NULL,
+    actual_days INT NOT NULL,
+    status VARCHAR(20) NOT NULL,
+    FOREIGN KEY (customer_id) REFERENCES customers(customer_id),
+    FOREIGN KEY (origin_hub_id) REFERENCES hubs(hub_id),
+    FOREIGN KEY (carrier_id) REFERENCES carriers(carrier_id)
+);
+
+INSERT INTO hubs VALUES
+(1, 'Chennai Hub'), (2, 'Bengaluru Hub'), (3, 'Mumbai Hub'), (4, 'Kochi Hub');
+
+INSERT INTO carriers VALUES
+(1, 'BlueDart'), (2, 'Delhivery'), (3, 'DTDC'), (4, 'Shadowfax');
+
+INSERT INTO customers VALUES
+(1, 'Apex Retail'), (2, 'Metro Mart'), (3, 'Nova Goods'), (4, 'Idle Corp');
+
+INSERT INTO employees VALUES
+(101, 'Suresh Rao', NULL, 1),
+(102, 'Meena Iyer', 101, 1),
+(103, 'Kiran Das', 101, 2),
+(104, 'Ritu Sen', 102, 3);
+
+INSERT INTO shipments VALUES
+(1, 1, 1, 1, 1200.00, 2, 5, 'DELIVERED'),
+(2, 1, 2, 1, 1500.00, 3, 4, 'DELIVERED'),
+(3, 1, 3, 2, 2200.00, 4, 4, 'DELIVERED'),
+(4, 1, 4, 3, 1800.00, 2, 6, 'DELIVERED'),
+(5, 2, 1, 2, 900.00,  3, 3, 'DELIVERED'),
+(6, 2, 2, 3, 1100.00, 2, 5, 'DELIVERED'),
+(7, 3, 1, 1, 2500.00, 3, 7, 'IN_TRANSIT');
+
+-- TASK 1: Ten business questions using INNER, LEFT, RIGHT, and SELF joins
+-- Q1: Shipments delayed > 2 days with carrier names (INNER JOIN)
+SELECT s.shipment_id, c.carrier_name, (s.actual_days - s.promised_days) AS delay_days
+FROM shipments s
+INNER JOIN carriers c ON s.carrier_id = c.carrier_id
+WHERE (s.actual_days - s.promised_days) > 2;
+
+-- Q2: Hubs with no outbound shipments (LEFT JOIN)
+SELECT h.hub_id, h.hub_name
+FROM hubs h
+LEFT JOIN shipments s ON h.hub_id = s.origin_hub_id
+WHERE s.shipment_id IS NULL;
+
+-- Q3: Employees with their supervisors (SELF LEFT JOIN)
+SELECT e.emp_name AS employee, m.emp_name AS supervisor
+FROM employees e
+LEFT JOIN employees m ON e.manager_id = m.emp_id;
+
+-- Q4: Customers with their shipment count including 0 (LEFT JOIN)
+SELECT cu.customer_name, COUNT(s.shipment_id) AS shipment_count
+FROM customers cu
+LEFT JOIN shipments s ON cu.customer_id = s.customer_id
+GROUP BY cu.customer_id, cu.customer_name;
+
+-- Q5: All shipments with origin hub names via RIGHT JOIN
+SELECT s.shipment_id, h.hub_name, s.shipping_cost
+FROM shipments s
+RIGHT JOIN hubs h ON s.origin_hub_id = h.hub_id;
+
+-- Q6: Carriers with no shipments assigned (LEFT JOIN)
+SELECT c.carrier_name
+FROM carriers c
+LEFT JOIN shipments s ON c.carrier_id = s.carrier_id
+WHERE s.shipment_id IS NULL;
+
+-- Q7: Shipment cost & hub summary (INNER JOIN)
+SELECT s.shipment_id, cu.customer_name, h.hub_name, s.shipping_cost
+FROM shipments s
+INNER JOIN customers cu ON s.customer_id = cu.customer_id
+INNER JOIN hubs h ON s.origin_hub_id = h.hub_id;
+
+-- Q8: Peers in the same hub (SELF EQUI JOIN)
+SELECT e1.emp_name AS emp_a, e2.emp_name AS emp_b, h.hub_name
+FROM employees e1
+JOIN employees e2 ON e1.hub_id = e2.hub_id AND e1.emp_id < e2.emp_id
+JOIN hubs h ON e1.hub_id = h.hub_id;
+
+-- Q9: Delivered shipments with carrier and customer (INNER JOIN)
+SELECT s.shipment_id, cu.customer_name, c.carrier_name, s.status
+FROM shipments s
+INNER JOIN customers cu ON s.customer_id = cu.customer_id
+INNER JOIN carriers c ON s.carrier_id = c.carrier_id
+WHERE s.status = 'DELIVERED';
+
+-- Q10: Hubs with employee headcount (LEFT JOIN)
+SELECT h.hub_name, COUNT(e.emp_id) AS staff_count
+FROM hubs h
+LEFT JOIN employees e ON h.hub_id = e.hub_id
+GROUP BY h.hub_id, h.hub_name;
+
+-- TASK 2: IN, EXISTS, ANY, ALL
+-- Customers who shipped to EVERY hub (division via NOT EXISTS)
+SELECT cu.customer_id, cu.customer_name
+FROM customers cu
+WHERE NOT EXISTS (
+    SELECT 1
+    FROM hubs h
+    WHERE NOT EXISTS (
+        SELECT 1
+        FROM shipments s
+        WHERE s.customer_id = cu.customer_id
+          AND s.origin_hub_id = h.hub_id
+    )
+);
+
+-- Carriers whose average delay is strictly above overall average delay (ALL)
+SELECT c.carrier_id, c.carrier_name, AVG(s.actual_days - s.promised_days) AS avg_delay
+FROM carriers c
+JOIN shipments s ON c.carrier_id = s.carrier_id
+GROUP BY c.carrier_id, c.carrier_name
+HAVING AVG(s.actual_days - s.promised_days) > ALL (
+    SELECT AVG(actual_days - promised_days) FROM shipments
+);
+
+-- Shipments using carriers that had at least one delay > 3 days (IN / ANY)
+SELECT shipment_id, carrier_id
+FROM shipments
+WHERE carrier_id IN (
+    SELECT DISTINCT carrier_id FROM shipments WHERE (actual_days - promised_days) > 3
+);
+
+SELECT shipment_id, carrier_id
+FROM shipments s
+WHERE (actual_days - promised_days) > ANY (
+    SELECT (actual_days - promised_days) FROM shipments WHERE carrier_id = 2
+);
+
+-- TASK 3: Rewrite two subqueries as joins
+-- Rewrite A (IN subquery -> JOIN)
+SELECT DISTINCT cu.customer_id, cu.customer_name
+FROM customers cu
+JOIN shipments s ON cu.customer_id = s.customer_id;
+
+-- Rewrite B (Scalar/derived subquery for hub cost -> JOIN)
+SELECT s.shipment_id, s.origin_hub_id, s.shipping_cost, ha.avg_hub_cost
+FROM shipments s
+JOIN (
+    SELECT origin_hub_id, AVG(shipping_cost) AS avg_hub_cost
+    FROM shipments
+    GROUP BY origin_hub_id
+) ha ON s.origin_hub_id = ha.origin_hub_id;
+
+-- TASK 4: Nested subquery returning second-highest shipping cost per hub
+SELECT origin_hub_id, MAX(shipping_cost) AS second_highest_cost
+FROM shipments s1
+WHERE shipping_cost < (
+    SELECT MAX(shipping_cost)
+    FROM shipments s2
+    WHERE s2.origin_hub_id = s1.origin_hub_id
+)
+GROUP BY origin_hub_id;
