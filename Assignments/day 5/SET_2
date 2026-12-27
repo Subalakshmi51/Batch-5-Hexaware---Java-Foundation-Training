@@ -1,0 +1,140 @@
+-- ============================================================
+-- SET 2: Bank Branch Accounts - schema.sql (MySQL 8.4 LTS)
+-- ============================================================
+DROP DATABASE IF EXISTS bank_branch_db;
+CREATE DATABASE bank_branch_db
+    CHARACTER SET utf8mb4
+    COLLATE utf8mb4_0900_ai_ci;
+USE bank_branch_db;
+
+CREATE TABLE branches (
+    branch_id INT AUTO_INCREMENT PRIMARY KEY,
+    branch_name VARCHAR(80) NOT NULL UNIQUE,
+    city VARCHAR(60) NOT NULL
+) ENGINE=InnoDB;
+
+CREATE TABLE relationship_managers (
+    rm_id INT AUTO_INCREMENT PRIMARY KEY,
+    rm_name VARCHAR(100) NOT NULL,
+    branch_id INT NOT NULL,
+    CONSTRAINT fk_rm_branch
+        FOREIGN KEY (branch_id) REFERENCES branches(branch_id)
+        ON DELETE RESTRICT ON UPDATE CASCADE
+) ENGINE=InnoDB;
+
+CREATE TABLE customers (
+    customer_id INT AUTO_INCREMENT PRIMARY KEY,
+    full_name VARCHAR(100) NOT NULL,
+    address VARCHAR(200) NOT NULL,
+    phone VARCHAR(20) NOT NULL UNIQUE
+) ENGINE=InnoDB;
+
+CREATE TABLE accounts (
+    account_id INT AUTO_INCREMENT PRIMARY KEY,
+    account_number VARCHAR(20) NOT NULL UNIQUE,
+    customer_id INT NOT NULL,
+    branch_id INT NOT NULL,
+    rm_id INT NOT NULL,
+    account_type VARCHAR(20) NOT NULL,
+    balance DECIMAL(15, 2) NOT NULL DEFAULT 0.00,
+    opened_date DATE NOT NULL,
+    CONSTRAINT fk_acc_customer
+        FOREIGN KEY (customer_id) REFERENCES customers(customer_id)
+        ON DELETE RESTRICT ON UPDATE CASCADE,
+    CONSTRAINT fk_acc_branch
+        FOREIGN KEY (branch_id) REFERENCES branches(branch_id)
+        ON DELETE RESTRICT ON UPDATE CASCADE,
+    CONSTRAINT fk_acc_rm
+        FOREIGN KEY (rm_id) REFERENCES relationship_managers(rm_id)
+        ON DELETE RESTRICT ON UPDATE CASCADE,
+    CONSTRAINT chk_balance_non_negative CHECK (balance >= 0.00),
+    CONSTRAINT chk_account_type CHECK (account_type IN ('SAVINGS', 'CURRENT', 'FD', 'SALARY'))
+) ENGINE=InnoDB;
+-- ============================================================
+-- SET 2: seed_data.sql & Tasks 3, 4, 5
+-- ============================================================
+USE bank_branch_db;
+
+-- TASK 4: Seed Data (INSERT)
+INSERT INTO branches (branch_name, city) VALUES
+('Coimbatore Main', 'Coimbatore'),
+('Chennai Central', 'Chennai'),
+('Bengaluru MG Road', 'Bengaluru');
+
+INSERT INTO relationship_managers (rm_name, branch_id) VALUES
+('Arjun Nair', 1), ('Divya Menon', 1),
+('Karthik Raj', 2), ('Sneha Rao', 3);
+
+INSERT INTO customers (full_name, address, phone) VALUES
+('Ravi Kumar', '12 Race Course Rd, Coimbatore', '9000011101'),
+('Ananya Iyer', '45 Anna Salai, Chennai', '9000011102'),
+('Vikram Seth', '8 Indiranagar, Bengaluru', '9000011103'),
+('Meera Krishnan', '22 RS Puram, Coimbatore', '9000011104'),
+('Siddharth Das', '19 Adyar, Chennai', '9000011105');
+
+INSERT INTO accounts (account_number, customer_id, branch_id, rm_id, account_type, balance, opened_date) VALUES
+('ACC10001', 1, 1, 1, 'SAVINGS', 85000.50, '2026-10-15'),
+('ACC10002', 2, 2, 3, 'CURRENT', 250000.00, '2026-11-01'),
+('ACC10003', 3, 3, 4, 'SAVINGS', 15000.00, '2026-11-20'),
+('ACC10004', 4, 1, 2, 'FD', 500000.00, '2026-08-10'),
+('ACC10005', 5, 2, 3, 'SALARY', 62000.75, '2026-12-05');
+
+-- UPDATE and DELETE examples
+UPDATE accounts SET balance = balance + 5000.00 WHERE account_number = 'ACC10003';
+DELETE FROM accounts WHERE account_number = 'ACC10005';
+
+-- Query using AND, OR, IN, BETWEEN, and LIKE (last quarter Q4 2026, balance > 50,000)
+SELECT
+    a.account_number,
+    c.full_name,
+    a.account_type,
+    a.balance,
+    a.opened_date
+FROM accounts a
+JOIN customers c ON a.customer_id = c.customer_id
+WHERE a.opened_date BETWEEN '2026-10-01' AND '2026-12-31'
+  AND a.balance > 50000.00
+  AND a.account_type IN ('SAVINGS', 'CURRENT', 'FD')
+  AND (c.full_name LIKE 'R%' OR c.full_name LIKE 'A%');
+
+-- TASK 3: Differentiate DELETE, TRUNCATE, and DROP on a test table
+CREATE TABLE test_txn (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    note VARCHAR(50)
+) ENGINE=InnoDB;
+
+INSERT INTO test_txn (note) VALUES ('row1'), ('row2');
+
+-- DELETE: DML, can be rolled back inside a transaction, does NOT reset AUTO_INCREMENT
+START TRANSACTION;
+DELETE FROM test_txn;
+ROLLBACK;
+SELECT * FROM test_txn; -- Rows restored!
+
+DELETE FROM test_txn;
+INSERT INTO test_txn (note) VALUES ('after_delete');
+SELECT * FROM test_txn; -- id is 3 (AUTO_INCREMENT preserved)
+
+-- TRUNCATE: DDL, implicit commit (cannot rollback), resets AUTO_INCREMENT to 1
+TRUNCATE TABLE test_txn;
+INSERT INTO test_txn (note) VALUES ('after_truncate');
+SELECT * FROM test_txn; -- id is 1 (AUTO_INCREMENT reset)
+
+-- DROP: DDL, removes table structure and data completely, cannot rollback
+DROP TABLE test_txn;
+
+-- TASK 5: ALTER TABLE operations
+-- 1. Add kyc_status column (adds column with default 'PENDING' for existing rows)
+ALTER TABLE customers
+ADD COLUMN kyc_status VARCHAR(20) NOT NULL DEFAULT 'PENDING';
+
+-- 2. Rename a table (renames metadata instantly; foreign keys remain valid)
+RENAME TABLE relationship_managers TO bank_rms;
+
+-- 3. Drop a CHECK constraint (removes the balance >= 0 enforcement)
+ALTER TABLE accounts
+DROP CHECK chk_balance_non_negative;
+
+-- Verify structure
+DESCRIBE customers;
+SHOW CREATE TABLE accounts;
