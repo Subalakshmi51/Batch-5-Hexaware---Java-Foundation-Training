@@ -1,0 +1,127 @@
+DROP DATABASE IF EXISTS bank_transfer_d8;
+CREATE DATABASE bank_transfer_d8;
+USE bank_transfer_d8;
+
+CREATE TABLE accounts (
+    account_id INT PRIMARY KEY,
+    holder_name VARCHAR(100) NOT NULL,
+    balance DECIMAL(14,2) NOT NULL CHECK (balance >= 0.00),
+    status VARCHAR(20) NOT NULL DEFAULT 'ACTIVE'
+) ENGINE=InnoDB;
+
+CREATE TABLE transactions (
+    txn_id INT AUTO_INCREMENT PRIMARY KEY,
+    account_id INT NOT NULL,
+    txn_date DATETIME NOT NULL,
+    txn_type VARCHAR(20) NOT NULL,
+    amount DECIMAL(14,2) NOT NULL,
+    balance_after DECIMAL(14,2) NOT NULL,
+    FOREIGN KEY (account_id) REFERENCES accounts(account_id)
+) ENGINE=InnoDB;
+
+INSERT INTO accounts (account_id, holder_name, balance, status) VALUES
+(1, 'Arjun Mehta', 10000.00, 'ACTIVE'),
+(2, 'Priya Nair',  2500.00,  'ACTIVE'),
+(3, 'Blocked User', 5000.00, 'FROZEN');
+
+INSERT INTO transactions (account_id, txn_date, txn_type, amount, balance_after) VALUES
+(1, '2026-12-01 10:00:00', 'OPENING', 10000.00, 10000.00),
+(1, '2026-12-05 14:30:00', 'DEBIT',   -1500.00, 8500.00),
+(1, '2026-12-10 09:15:00', 'CREDIT',   1500.00, 10000.00);
+
+-- TASK 1: Funds transfer using START TRANSACTION, COMMIT, and ROLLBACK
+DELIMITER //
+CREATE PROCEDURE transfer_funds(
+    IN p_from_acc INT,
+    IN p_to_acc INT,
+    IN p_amount DECIMAL(14,2)
+)
+BEGIN
+    DECLARE v_from_bal DECIMAL(14,2);
+    DECLARE v_from_status VARCHAR(20);
+    DECLARE v_to_status VARCHAR(20);
+
+    DECLARE EXIT HANDLER FOR SQLEXCEPTION
+    BEGIN
+        ROLLBACK;
+        RESIGNAL;
+    END;
+
+    START TRANSACTION;
+
+    SELECT balance, status INTO v_from_bal, v_from_status
+    FROM accounts WHERE account_id = p_from_acc FOR UPDATE;
+
+    SELECT status INTO v_to_status
+    FROM accounts WHERE account_id = p_to_acc FOR UPDATE;
+
+    IF v_from_status <> 'ACTIVE' OR v_to_status <> 'ACTIVE' THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'One or both accounts are not ACTIVE';
+    END IF;
+
+    IF v_from_bal < p_amount THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Insufficient balance';
+    END IF;
+
+    UPDATE accounts SET balance = balance - p_amount WHERE account_id = p_from_acc;
+    UPDATE accounts SET balance = balance + p_amount WHERE account_id = p_to_acc;
+
+    INSERT INTO transactions (account_id, txn_date, txn_type, amount, balance_after)
+    SELECT account_id, NOW(), 'DEBIT', -p_amount, balance FROM accounts WHERE account_id = p_from_acc;
+
+    INSERT INTO transactions (account_id, txn_date, txn_type, amount, balance_after)
+    SELECT account_id, NOW(), 'CREDIT', p_amount, balance FROM accounts WHERE account_id = p_to_acc;
+
+    COMMIT;
+END //
+DELIMITER ;
+
+-- Execute valid transfer of 2000 from Account 1 to Account 2
+CALL transfer_funds(1, 2, 2000.00);
+SELECT * FROM accounts;
+
+-- TASK 2: Deliberate failure after debit -> ROLLBACK leaves balances unchanged
+SELECT * FROM accounts; -- Before failure
+START TRANSACTION;
+    UPDATE accounts SET balance = balance - 1000.00 WHERE account_id = 1;
+    -- Simulate failure (e.g., invalid constraint / missing account check fails)
+ROLLBACK;
+SELECT * FROM accounts; -- After rollback: unchanged
+
+-- TASK 3: SAVEPOINT and ROLLBACK TO SAVEPOINT (undo only fee posting)
+START TRANSACTION;
+    UPDATE accounts SET balance = balance - 500.00 WHERE account_id = 1;
+    UPDATE accounts SET balance = balance + 500.00 WHERE account_id = 2;
+
+    SAVEPOINT after_transfer;
+
+    -- Fee posting step
+    UPDATE accounts SET balance = balance - 50.00 WHERE account_id = 1;
+    -- Undo only the fee posting
+    ROLLBACK TO SAVEPOINT after_transfer;
+COMMIT;
+SELECT * FROM accounts; -- Transfer retained, 50.00 fee undone
+
+-- TASK 4: statement_cte.sql - Monthly statement using CTE, ROW_NUMBER, and LAG
+WITH monthly_txns AS (
+    SELECT
+        txn_id,
+        account_id,
+        txn_date,
+        txn_type,
+        amount,
+        balance_after
+    FROM transactions
+    WHERE account_id = 1
+      AND txn_date >= '2026-12-01'
+      AND txn_date <  '2027-01-01'
+)
+SELECT
+    ROW_NUMBER() OVER (ORDER BY txn_date, txn_id) AS row_num,
+    txn_date,
+    txn_type,
+    amount,
+    LAG(balance_after, 1, 0.00) OVER (ORDER BY txn_date, txn_id) AS previous_balance,
+    balance_after AS closing_balance
+FROM monthly_txns
+ORDER BY row_num;
