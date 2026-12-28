@@ -1,0 +1,97 @@
+
+DROP DATABASE IF EXISTS airline_booking_d8;
+CREATE DATABASE airline_booking_d8;
+USE airline_booking_d8;
+
+CREATE TABLE seats (
+    seat_id INT PRIMARY KEY,
+    flight_no VARCHAR(10) NOT NULL,
+    seat_no VARCHAR(5) NOT NULL,
+    status VARCHAR(20) NOT NULL DEFAULT 'AVAILABLE'
+) ENGINE=InnoDB;
+
+CREATE TABLE bookings (
+    booking_id INT AUTO_INCREMENT PRIMARY KEY,
+    flight_no VARCHAR(10) NOT NULL,
+    seat_id INT NOT NULL UNIQUE,
+    passenger_name VARCHAR(100) NOT NULL,
+    fare DECIMAL(10,2) NOT NULL,
+    booked_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (seat_id) REFERENCES seats(seat_id)
+) ENGINE=InnoDB;
+
+INSERT INTO seats (seat_id, flight_no, seat_no, status) VALUES
+(1, 'AI-101', '12A', 'AVAILABLE'),
+(2, 'AI-101', '12B', 'BOOKED'),
+(3, 'AI-101', '12C', 'BOOKED'),
+(4, 'AI-101', '12D', 'BOOKED'),
+(5, 'AI-202', '4A',  'BOOKED'),
+(6, 'AI-202', '4B',  'BOOKED');
+
+INSERT INTO bookings (flight_no, seat_id, passenger_name, fare) VALUES
+('AI-101', 2, 'Rohan Das',   8500.00),
+('AI-101', 3, 'Meera Iyer',  8500.00), -- tied fare
+('AI-101', 4, 'Vikram Nair', 6200.00),
+('AI-202', 5, 'Anita Rao',   9200.00),
+('AI-202', 6, 'Kiran Sen',   5400.00);
+
+-- TASK 1: Booking transaction using SELECT ... FOR UPDATE
+START TRANSACTION;
+    SELECT seat_id, status
+    FROM seats
+    WHERE flight_no = 'AI-101' AND seat_no = '12A'
+    FOR UPDATE;
+
+    -- Proceed only if status = 'AVAILABLE'
+    INSERT INTO bookings (flight_no, seat_id, passenger_name, fare)
+    VALUES ('AI-101', 1, 'Suresh Kumar', 7900.00);
+
+    UPDATE seats
+    SET status = 'BOOKED'
+    WHERE seat_id = 1;
+COMMIT;
+
+-- TASK 3: RANK vs DENSE_RANK for tied fares per flight
+SELECT
+    flight_no,
+    passenger_name,
+    fare,
+    RANK() OVER (PARTITION BY flight_no ORDER BY fare DESC) AS fare_rank,
+    DENSE_RANK() OVER (PARTITION BY flight_no ORDER BY fare DESC) AS fare_dense_rank
+FROM bookings;
+
+-- TASK 4: ranking_report.sql - CTE + running total of revenue per flight
+WITH ranked_bookings AS (
+    SELECT
+        booking_id,
+        flight_no,
+        passenger_name,
+        fare,
+        RANK() OVER (PARTITION BY flight_no ORDER BY fare DESC) AS fare_rank,
+        DENSE_RANK() OVER (PARTITION BY flight_no ORDER BY fare DESC) AS fare_dense_rank
+    FROM bookings
+)
+SELECT
+    flight_no,
+    passenger_name,
+    fare,
+    fare_rank,
+    fare_dense_rank,
+    SUM(fare) OVER (
+        PARTITION BY flight_no
+        ORDER BY fare DESC, booking_id
+    ) AS running_flight_revenue
+FROM ranked_bookings
+ORDER BY flight_no, fare DESC, booking_id;
+
+-- TASK 5: Correlated subquery - passengers with fare above flight average
+SELECT
+    b1.flight_no,
+    b1.passenger_name,
+    b1.fare
+FROM bookings b1
+WHERE b1.fare > (
+    SELECT AVG(b2.fare)
+    FROM bookings b2
+    WHERE b2.flight_no = b1.flight_no
+);
